@@ -97,18 +97,88 @@
       { key: 'balance', label: t('payables'), cls: 'num', render: (r) => `<b class="${r.balance > 0 ? 'neg' : ''}">${G.money(r.balance)}</b>` }, G.rowActions(true, G.can(R.MGMT))].filter(Boolean),
   }), R.SUPP);
 
+  // supplier statement: one renderer for screen, print and PDF
+  const stType = (r) => (r.type === 'opening' ? t('opening_balance') : r.type === 'purchase' ? t('purchase') : r.type === 'purchase_return' ? t('purchase_return') : t('c_' + r.type));
+  const stItems = (r) => {
+    if (!r.items || !r.items.length) return '';
+    const extra = [r.discount ? `${t('discount')}: ${G.money(r.discount)}` : '', r.tax ? `${t('vat')}: ${G.money(r.tax)}` : ''].filter(Boolean).join(' · ');
+    return `<table class="st-sub"><thead><tr><th class="st-code">${t('part_no')}</th><th>${t('st_item')}</th><th class="num">${t('qty')}</th><th class="num">${t('st_price')}</th><th class="num">${t('total')}</th></tr></thead><tbody>
+      ${r.items.map((i) => `<tr><td class="st-code">${esc(i.part_no || '')}</td><td>${esc(G.tl(i.name_ar, i.name_en) || i.description || '')}${i.part_no ? `<small class="st-code-m">${esc(i.part_no)}</small>` : ''}</td><td class="num">${G.num(i.qty)}</td><td class="num">${G.money(i.unit_cost)}</td><td class="num">${G.money(i.amount)}</td></tr>`).join('')}
+      </tbody>${extra ? `<tfoot><tr><td colspan="5">${extra}</td></tr></tfoot>` : ''}</table>`;
+  };
+  const stTable = (rows, { items, print, link }) => {
+    const head = [t('date'), t('type'), t('reference'), t('notes'), t('st_credit'), t('st_debit'), t('balance')];
+    const body = rows.map((r) => {
+      const ref = link && r.ref_id ? `<a href="#/purchases/${r.ref_id}">${esc(r.ref)}</a>` : esc(r.ref || '');
+      const isTx = r.type !== 'opening' && r.type !== 'purchase' && r.type !== 'purchase_return';
+      const notes = isTx && r.notes && window.I18N['m_' + r.notes] ? t('m_' + r.notes) : (r.notes || '');
+      const cells = [esc(r.date || ''), stType(r), isTx && /^Payment to /.test(r.ref || '') ? '' : ref, esc(notes), r.credit ? G.money(r.credit) : '', r.debit ? G.money(r.debit) : '', `<b>${G.money(r.balance)}</b>`];
+      const main = `<tr class="${r.type === 'opening' ? 'st-open' : ''}">${cells.map((c, i) => `<td class="${i >= 4 ? 'num' : ''}" data-label="${esc(head[i])}">${c}</td>`).join('')}</tr>`;
+      const sub = items && r.items && r.items.length ? `<tr class="st-items"><td colspan="7" data-label="">${stItems(r)}</td></tr>` : '';
+      return main + sub;
+    }).join('');
+    return `<div class="${print ? '' : 'table-wrap'}"><table class="${print ? 'ptbl lines stmt' : 'tbl stmt'}"><thead><tr>${head.map((h, i) => `<th class="${i >= 4 ? 'num' : ''}">${h}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
+  };
+  // rows before "from" fold into the opening balance; rows after "to" are left out
+  const stPeriod = (d, from, to) => {
+    let opening = d.opening_balance;
+    const rows = [];
+    for (const r of d.rows) {
+      if (from && r.date < from) { opening = r.balance; continue; }
+      if (to && r.date > to) continue;
+      rows.push(r);
+    }
+    const credit = rows.reduce((a, r) => a + Number(r.credit || 0), 0);
+    const debit = rows.reduce((a, r) => a + Number(r.debit || 0), 0);
+    const closing = rows.length ? rows[rows.length - 1].balance : opening;
+    return { rows: [{ date: from || '', type: 'opening', ref: '', balance: opening, credit: 0, debit: 0 }, ...rows], opening, credit, debit, closing };
+  };
+  const stSummary = (s, per) => `<table class="ptbl ptotals pdf-block"><tbody>
+      <tr><th>${t('opening_balance')}</th><td>${G.money(per.opening)}</td></tr>
+      <tr><th>${t('st_credit')}</th><td>${G.money(per.credit)}</td></tr>
+      <tr><th>${t('st_debit')}</th><td>${G.money(per.debit)}</td></tr>
+      <tr class="grand"><th>${t(per.closing >= 0 ? 'st_due_supplier' : 'st_due_us')}</th><td>${G.money(Math.abs(per.closing))}</td></tr></tbody></table>`;
+
   G.addRoute('/suppliers/:id', async (view, p) => {
     const d = await G.get(`/api/suppliers/${p.id}/statement`);
     const s = d.supplier;
+    const st = { from: '', to: '', items: true };
     view.innerHTML = `<div class="page-head"><h2>🏭 ${esc(s.name)}</h2><div class="head-actions">${G.contactBtns(s.phone)}
         <a class="btn" href="#/purchases/new?supplier_id=${s.id}">🛒 ${t('new_purchase')}</a>
-        ${G.can(R.MONEY) ? `<button class="btn btn-primary" data-pay>💵 ${t('pay_supplier')}</button>` : ''}<button class="btn" data-pr>🖨 ${t('print')}</button></div></div>
+        ${G.can(R.MONEY) ? `<button class="btn btn-primary" data-pay>💵 ${t('pay_supplier')}</button>` : ''}
+        <button class="btn" data-pdf>📄 ${t('st_pdf')}</button><button class="btn" data-pr>🖨 ${t('print')}</button></div></div>
       <div class="card info-grid">${G.info(t('contact'), s.contact)}${G.info(t('phone'), s.phone)}${G.info(t('email'), s.email)}${G.info(t('tax_no'), s.tax_no)}${G.info(t('address'), s.address)}
         ${G.info(t('balance'), `<b class="${s.balance > 0 ? 'neg' : ''}">${G.money(s.balance)}</b>`, true)}</div>
-      <section class="card" data-st><h3>${t('statement')}</h3>${G.table([{ key: 'date' }, { key: 'type', render: (r) => (r.type === 'purchase' ? t('purchase') : r.type === 'purchase_return' ? t('purchase_return') : t('c_' + r.type)) },
-    { key: 'ref', label: t('reference'), render: (r) => (r.ref_id ? `<a href="#/purchases/${r.ref_id}">${esc(r.ref)}</a>` : esc(r.ref)) }, { key: 'notes' },
-    { key: 'credit', label: t('credit'), cls: 'num', render: (r) => (r.credit ? G.money(r.credit) : '') }, { key: 'debit', label: t('debit'), cls: 'num', render: (r) => (r.debit ? G.money(r.debit) : '') },
-    { key: 'balance', cls: 'num', render: (r) => `<b>${G.money(r.balance)}</b>` }], [{ date: '', type: 'opening', ref: t('opening_balance'), balance: d.opening_balance, credit: 0, debit: 0 }, ...d.rows])}</section>`;
+      <section class="card"><div class="row-flex st-head"><h3>${t('statement')}</h3>
+        <div class="row-flex st-filters">${G.field({ name: 'st_from', label: t('from'), type: 'date' }, '')}${G.field({ name: 'st_to', label: t('to'), type: 'date' }, '')}
+          <label class="check"><input type="checkbox" data-items checked> ${t('st_show_items')}</label></div></div>
+        <div data-st></div></section>`;
+    const box = view.querySelector('[data-st]');
+    const draw = () => {
+      const per = stPeriod(d, st.from, st.to);
+      box.innerHTML = stTable(per.rows, { items: st.items, link: true }) + `<div class="st-sum">${stSummary(s, per)}</div>`;
+    };
+    view.querySelector('[name=st_from]').onchange = (e) => { st.from = e.target.value; draw(); };
+    view.querySelector('[name=st_to]').onchange = (e) => { st.to = e.target.value; draw(); };
+    view.querySelector('[data-items]').onchange = (e) => { st.items = e.target.checked; draw(); };
+    draw();
+    const docHtml = () => {
+      const per = stPeriod(d, st.from, st.to);
+      const range = st.from || st.to ? `${t('period')}: ${st.from || '…'} ← ${st.to || G.today()}` : `${t('st_until')} ${G.today()}`;
+      return { per, html: `<h2 class="doc-title">${t('statement')} - ${esc(s.name)}</h2>
+        <p class="pdf-block" style="text-align:center;margin:0 0 8px">${esc(range)}${s.phone ? ' | ☎ ' + esc(s.phone) : ''}</p>
+        ${stTable(per.rows, { items: st.items, print: true })}${stSummary(s, per)}` };
+    };
+    view.querySelector('[data-pr]').onclick = () => G.print(docHtml().html);
+    view.querySelector('[data-pdf]').onclick = async (e) => {
+      const b = e.currentTarget; b.disabled = true;
+      try {
+        const { per, html } = docHtml();
+        const txt = G.tl(`كشف حساب ${s.name} من ${G.settings.center_name_ar || ''}\nالرصيد: ${G.money(Math.abs(per.closing))} ${per.closing >= 0 ? 'مستحق لكم' : 'مستحق لنا'}`,
+          `Statement of account for ${s.name} from ${G.settings.center_name_en || ''}\nBalance: ${G.money(Math.abs(per.closing))} ${per.closing >= 0 ? 'due to you' : 'due to us'}`);
+        await G.pdfDialog({ html, filename: `${t('statement')} - ${s.name} - ${st.to || G.today()}`, phone: s.phone, text: txt });
+      } catch (err) { console.error(err); } finally { b.disabled = false; }
+    };
     const pb = view.querySelector('[data-pay]');
     if (pb) pb.onclick = async () => {
       const accounts = await G.loadAccounts(true);
@@ -120,8 +190,6 @@
         onSubmit: async (dd, close) => { await G.post(`/api/suppliers/${s.id}/payments`, dd); close(); G.toast(t('saved')); G.route(); },
       });
     };
-    view.querySelector('[data-pr]').onclick = () => G.print(`<h2 class="doc-title">${t('statement')} - ${esc(s.name)}</h2>${view.querySelector('[data-st]').innerHTML}`);
-    G.bindRowLinks(view);
   }, R.SUPP);
 
   // ---------------- purchases ----------------

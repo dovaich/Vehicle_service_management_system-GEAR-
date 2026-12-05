@@ -477,16 +477,86 @@
   });
 
   // ---------------- printing ----------------
-  G.print = (html) => {
-    const el = document.getElementById('print-area');
+  G.printDoc = (html) => {
     const s = G.settings;
-    el.innerHTML = `<div class="print-doc" dir="${G.lang === 'ar' ? 'rtl' : 'ltr'}">
+    return `<div class="print-doc" dir="${G.lang === 'ar' ? 'rtl' : 'ltr'}">
       <div class="print-head">
         <div>${s.logo ? `<img src="${esc(s.logo)}" class="print-logo" alt="">` : '<div class="print-logo-text">BMW</div>'}</div>
         <div class="print-center"><h1>${esc(s.center_name_ar)}</h1><h2>${esc(s.center_name_en)}</h2>
         <div>${esc(s.center_address || '')} ${s.center_phone ? ' | ☎ ' + esc(s.center_phone) : ''} ${s.tax_no ? ' | ' + t('tax_no') + ': ' + esc(s.tax_no) : ''}</div></div>
       </div><div class="mstripe"></div>${html}</div>`;
+  };
+  G.print = (html) => {
+    document.getElementById('print-area').innerHTML = G.printDoc(html);
     setTimeout(() => window.print(), 100);
+  };
+
+  // ---------------- PDF (rendered in the browser, nothing leaves the device) ----------------
+  const scripts = {};
+  G.loadScript = (src) => scripts[src] || (scripts[src] = new Promise((resolve, reject) => {
+    const el = document.createElement('script'); el.src = src; el.onload = resolve;
+    el.onerror = () => { delete scripts[src]; reject(new Error('load_failed')); };
+    document.head.appendChild(el);
+  }));
+  // html -> A4 PDF blob; pages break between table rows, never through one
+  G.makePdf = async (html) => {
+    await Promise.all([G.loadScript('/js/vendor/html2canvas.min.js'), G.loadScript('/js/vendor/jspdf.umd.min.js')]);
+    const W = 760; const PAGE = Math.floor(W * 277 / 190); // 190 x 277 mm printable area
+    const host = document.createElement('div');
+    host.className = 'pdf-render';
+    host.style.cssText = `position:fixed;top:0;left:-20000px;width:${W}px;background:#fff;color:#000;padding:0`;
+    host.innerHTML = G.printDoc(html);
+    document.body.appendChild(host);
+    try {
+      if (document.fonts && document.fonts.ready) await document.fonts.ready;
+      const top = host.getBoundingClientRect().top;
+      const cuts = [...host.querySelectorAll('tr, h1, h2, h3, p, .pdf-block')].map((e) => Math.round(e.getBoundingClientRect().bottom - top)).sort((a, b) => a - b);
+      const H = Math.ceil(host.scrollHeight);
+      const canvas = await window.html2canvas(host, { scale: 2, backgroundColor: '#ffffff', useCORS: true, logging: false, windowWidth: W });
+      const k = canvas.width / W;
+      const pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
+      let y = 0; let first = true;
+      while (y < H - 2) {
+        let end = Math.min(H, y + PAGE);
+        if (end < H) { const fit = cuts.filter((c) => c > y + 40 && c <= end); if (fit.length) end = fit[fit.length - 1]; }
+        const part = document.createElement('canvas');
+        part.width = canvas.width; part.height = Math.ceil((end - y) * k);
+        const ctx = part.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, part.width, part.height);
+        ctx.drawImage(canvas, 0, Math.floor(y * k), canvas.width, part.height, 0, 0, canvas.width, part.height);
+        if (!first) pdf.addPage();
+        pdf.addImage(part.toDataURL('image/jpeg', 0.92), 'JPEG', 10, 10, 190, (end - y) * 190 / W);
+        first = false; y = end;
+      }
+      const pages = pdf.getNumberOfPages();
+      if (pages > 1) for (let i = 1; i <= pages; i++) { pdf.setPage(i); pdf.setFontSize(8); pdf.text(`${i} / ${pages}`, 105, 292, { align: 'center' }); }
+      return pdf.output('blob');
+    } finally { host.remove(); }
+  };
+  // build the PDF, then offer send (phone share sheet -> WhatsApp…), download and a WhatsApp text
+  G.pdfDialog = async ({ html, filename, phone, text }) => {
+    G.toast(t('pdf_making'));
+    let blob;
+    try { blob = await G.makePdf(html); } catch (e) { G.toast(t('pdf_failed'), 'err'); throw e; }
+    const name = `${String(filename).replace(/[\\/:*?"<>|]+/g, '-')}.pdf`;
+    const file = typeof File === 'function' ? new File([blob], name, { type: 'application/pdf' }) : null;
+    const canShare = !!(file && navigator.canShare && navigator.canShare({ files: [file] }));
+    const url = URL.createObjectURL(blob);
+    const m = G.modal({
+      title: `📄 ${name}`,
+      body: `<p class="help">${t(canShare ? 'pdf_share_help' : 'pdf_download_help')}</p>
+        <div class="row-flex" style="flex-wrap:wrap;gap:.5rem">
+          ${canShare ? `<button class="btn btn-primary" data-share>📤 ${t('pdf_send')}</button>` : ''}
+          <a class="btn ${canShare ? '' : 'btn-primary'}" href="${url}" download="${esc(name)}" data-dl>⬇ ${t('pdf_download')}</a>
+          <a class="btn" href="${url}" target="_blank" rel="noopener">👁 ${t('open')}</a>
+          ${phone ? `<a class="btn btn-wa" target="_blank" rel="noopener" href="${G.waLink(phone, text || '')}">🟢 ${t('whatsapp')}</a>` : ''}
+        </div>`,
+    });
+    const root = m;
+    const sb = root.querySelector('[data-share]');
+    if (sb) sb.onclick = async () => {
+      try { await navigator.share({ files: [file], title: name, text: text || '' }); } catch (e) { if (e && e.name !== 'AbortError') root.querySelector('[data-dl]').click(); }
+    };
+    return blob;
   };
 
   // ---------------- WhatsApp ----------------

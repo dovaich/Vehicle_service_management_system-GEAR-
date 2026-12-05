@@ -1582,7 +1582,8 @@ function init() {
   route('GET', '/api/suppliers/:id/statement', SUPP, async ({ params }) => {
     const s = await getResource('suppliers', params.id);
     const rows = [];
-    for (const p of await all('purchases', W('supplier_id', '==', s.id))) rows.push({ date: p.date, type: p.is_return ? 'purchase_return' : 'purchase', ref: p.no, ref_id: p.id, debit: p.is_return ? p.total : 0, credit: p.is_return ? 0 : p.total, notes: p.supplier_invoice_no, _c: p.created_at });
+    for (const p of await all('purchases', W('supplier_id', '==', s.id))) rows.push({ date: p.date, type: p.is_return ? 'purchase_return' : 'purchase', ref: p.no, ref_id: p.id, debit: p.is_return ? p.total : 0, credit: p.is_return ? 0 : p.total, notes: p.supplier_invoice_no, _c: p.created_at,
+      items: (p.items || []).map((i) => ({ qty: i.qty, unit_cost: i.unit_cost, amount: i.amount, description: i.description || null, part_no: i.part_no || null, name_en: i.name_en || null, name_ar: i.name_ar || null })), discount: num(p.discount), tax: num(p.tax) });
     for (const t of await all('transactions', W('party_type', '==', 'supplier'), W('party_id', '==', s.id))) rows.push({ date: t.date, type: t.category, ref: t.description, debit: t.direction === 'out' ? t.amount : 0, credit: t.direction === 'in' ? t.amount : 0, notes: t.method, _c: t.created_at });
     rows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a._c < b._c ? -1 : 1));
     let bal = num(s.opening_balance);

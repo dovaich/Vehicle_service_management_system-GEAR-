@@ -1512,7 +1512,8 @@ route('GET', '/api/suppliers/:id/statement', ['admin', 'manager', 'accountant', 
   const s = getResource(RES.suppliers, params.id, user);
   const rows = [];
   for (const p of all('SELECT * FROM purchases WHERE supplier_id=?', s.id)) {
-    rows.push({ date: p.date, type: p.is_return ? 'purchase_return' : 'purchase', ref: p.no, ref_id: p.id, debit: p.is_return ? p.total : 0, credit: p.is_return ? 0 : p.total, notes: p.supplier_invoice_no });
+    const items = all('SELECT pi.qty, pi.unit_cost, pi.amount, pi.description, pa.part_no, pa.name_en, pa.name_ar FROM purchase_items pi LEFT JOIN parts pa ON pa.id=pi.part_id WHERE purchase_id=? ORDER BY pi.id', p.id);
+    rows.push({ date: p.date, type: p.is_return ? 'purchase_return' : 'purchase', ref: p.no, ref_id: p.id, debit: p.is_return ? p.total : 0, credit: p.is_return ? 0 : p.total, notes: p.supplier_invoice_no, items, discount: num(p.discount), tax: num(p.tax) });
   }
   for (const t of all("SELECT * FROM transactions WHERE party_type='supplier' AND party_id=?", s.id)) {
     rows.push({ date: t.date, type: t.category, ref: t.description, debit: t.direction === 'out' ? t.amount : 0, credit: t.direction === 'in' ? t.amount : 0, notes: t.method });
