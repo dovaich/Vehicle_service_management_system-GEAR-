@@ -31,7 +31,7 @@
         { key: 'status', render: (r) => G.badge(r.status, 'wo_') + (r.invoice_no ? ` <small>${esc(r.invoice_no)}</small>` : '') },
       ],
     });
-  });
+  }, R.SHOP_READ);
 
   const nextActions = (w) => {
     const a = [];
@@ -223,7 +223,7 @@
       G.bindPhotos(view);
     };
     render();
-  });
+  }, R.SHOP_READ);
 
   G.invoiceFromWoDialog = async (w) => {
     const accounts = G.can(R.MONEY.concat(['advisor'])) ? await G.loadAccounts().catch(() => []) : [];

@@ -69,9 +69,15 @@ const SHOP = ['admin', 'manager', 'advisor', 'technician'];
 const MONEY = ['admin', 'manager', 'accountant'];
 const STORE = ['admin', 'manager', 'storekeeper'];
 const MGMT = ['admin', 'manager'];
+// extra read-only areas the admin can open for a user (mostly the viewer); stored with the extra roles
+const VIEWS = ['v_customers', 'v_workshop', 'v_store', 'v_suppliers'];
+const SUPP = ['admin', 'manager', 'accountant', 'storekeeper'];
+const CUST_READ = ANY.concat(['v_customers', 'v_workshop']);
+const SHOP_READ = ANY.concat(['v_workshop']);
+const NO_COST = ['advisor', 'technician', 'viewer', ...VIEWS]; // these never see cost prices
 
 // a user has a main role plus optional extra roles (e.g. accountant + storekeeper)
-const parseRoles = (v) => (Array.isArray(v) ? v : String(v || '').split(',')).map((x) => String(x).trim()).filter((x) => ROLES.includes(x));
+const parseRoles = (v) => (Array.isArray(v) ? v : String(v || '').split(',')).map((x) => String(x).trim()).filter((x) => ROLES.includes(x) || VIEWS.includes(x));
 const rolesOf = (u) => (u ? [...new Set([u.role, ...parseRoles(u.extra_roles)])] : []);
 const hasAny = (u, roles) => rolesOf(u).some((r) => roles.includes(r));
 const onlyIn = (u, roles) => rolesOf(u).every((r) => roles.includes(r)); // every role is restricted
@@ -102,7 +108,7 @@ const RES = {
       "(SELECT group_concat(plate||' '||COALESCE(vin,''),' ') FROM vehicles WHERE customer_id=c.id)"],
     filters: { type: 'c.type' },
     order: 'c.id DESC',
-    read: ANY, write: FRONT,
+    read: CUST_READ, write: FRONT,
   },
   vehicles: {
     table: 'vehicles',
@@ -113,7 +119,7 @@ const RES = {
     search: ['v.plate', 'v.vin', 'v.model', 'v.series', 'v.chassis_code', 'c.name', 'c.phone'],
     filters: { customer_id: 'v.customer_id', series: 'v.series' },
     order: 'v.id DESC',
-    read: ANY, write: FRONT,
+    read: CUST_READ, write: FRONT,
   },
   employees: {
     table: 'employees',
@@ -136,7 +142,7 @@ const RES = {
     search: ['s.code', 's.name_ar', 's.name_en', 's.category'],
     filters: { category: 's.category', active: 's.active' },
     order: 's.category, s.name_en',
-    read: ANY, write: MGMT,
+    read: SHOP_READ, write: MGMT,
   },
   appointments: {
     table: 'appointments',
@@ -150,7 +156,7 @@ const RES = {
     filters: { status: 'a.status', customer_id: 'a.customer_id', vehicle_id: 'a.vehicle_id' },
     dateCol: 'a.date',
     order: 'a.date DESC, a.time DESC',
-    read: ANY, write: FRONT,
+    read: ANY.concat(['v_customers']), write: FRONT,
   },
   receptions: {
     table: 'receptions',
@@ -166,7 +172,7 @@ const RES = {
     filters: { status: 'r.status', vehicle_id: 'r.vehicle_id', customer_id: 'r.customer_id' },
     dateCol: 'r.date',
     order: 'r.id DESC',
-    read: ANY, write: FRONT,
+    read: SHOP_READ, write: FRONT,
     beforeSave(data) {
       normalizeAdvisors(data);
       if (data.vehicle_id && !data.customer_id) {
@@ -192,7 +198,7 @@ const RES = {
     filters: { approval: 'd.approval', vehicle_id: 'd.vehicle_id', reception_id: 'd.reception_id', technician_id: 'd.technician_id' },
     dateCol: 'd.date',
     order: 'd.id DESC',
-    read: ANY, write: SHOP,
+    read: SHOP_READ, write: SHOP,
     beforeSave(data) {
       if (data.reception_id && !data.vehicle_id) {
         const r = get('SELECT vehicle_id FROM receptions WHERE id=?', data.reception_id);
@@ -219,7 +225,7 @@ const RES = {
     filters: { status: 'w.status', vehicle_id: 'w.vehicle_id', customer_id: 'w.customer_id', priority: 'w.priority' },
     dateCol: 'w.date',
     order: 'w.id DESC',
-    read: ANY, write: SHOP,
+    read: SHOP_READ, write: SHOP,
     beforeSave(data) {
       normalizeAdvisors(data);
       if (data.vehicle_id && !data.customer_id) {
@@ -253,7 +259,7 @@ const RES = {
     search: ['s.name', 's.contact', 's.phone', 's.email'],
     filters: {},
     order: 's.name',
-    read: ['admin', 'manager', 'accountant', 'storekeeper'], write: ['admin', 'manager', 'accountant', 'storekeeper'],
+    read: SUPP.concat(['v_suppliers']), write: ['admin', 'manager', 'accountant', 'storekeeper'],
   },
   parts: {
     table: 'parts',
@@ -266,8 +272,8 @@ const RES = {
     filters: { category: 'p.category', supplier_id: 'p.supplier_id', active: 'p.active' },
     special: { low: 'p.qty <= p.min_qty' },
     order: 'p.name_en',
-    read: ANY, write: STORE,
-    hideFor: { roles: ['advisor', 'technician'], cols: ['cost', 'stock_value'] },
+    read: ANY.concat(['v_store']), write: STORE,
+    hideFor: { roles: NO_COST, cols: ['cost', 'stock_value'] },
     afterCreate(id, data, user) {
       const q = num(data.qty);
       if (q > 0) stockMove(id, 'in', q, num(data.cost), 'opening', null, 'Opening stock', user);
@@ -282,7 +288,7 @@ const RES = {
     filters: { part_id: 'm.part_id', type: 'm.type' },
     dateCol: 'm.date',
     order: 'm.id DESC',
-    read: ['admin', 'manager', 'storekeeper', 'accountant'], write: [],
+    read: ['admin', 'manager', 'storekeeper', 'accountant', 'v_store'], write: [],
   },
   purchases: {
     table: 'purchases',
@@ -293,7 +299,7 @@ const RES = {
     filters: { supplier_id: 'p.supplier_id', status: 'p.status', is_return: 'p.is_return' },
     dateCol: 'p.date',
     order: 'p.id DESC',
-    read: ['admin', 'manager', 'accountant', 'storekeeper'], write: ['admin', 'manager', 'accountant', 'storekeeper'],
+    read: SUPP.concat(['v_suppliers']), write: ['admin', 'manager', 'accountant', 'storekeeper'],
     noCreate: true, noDelete: true,
   },
   invoices: {
@@ -398,7 +404,7 @@ const RES = {
     filters: { status: 'm.status', vehicle_id: 'm.vehicle_id', customer_id: 'm.customer_id' },
     dateCol: 'm.due_date',
     order: 'm.due_date ASC',
-    read: ANY, write: FRONT,
+    read: ANY.concat(['v_customers']), write: FRONT,
     beforeSave(data) {
       if (data.vehicle_id && !data.customer_id) {
         const v = get('SELECT customer_id FROM vehicles WHERE id=?', data.vehicle_id);
@@ -561,7 +567,7 @@ function woFull(id, user) {
                   WHERE l.work_order_id=? ORDER BY l.id`, id);
   wo.parts = all(`SELECT wp.*, p.part_no, p.name_ar, p.name_en, p.qty AS stock_qty, e.name AS technician_name FROM wo_parts wp
                   LEFT JOIN parts p ON p.id=wp.part_id LEFT JOIN employees e ON e.id=wp.technician_id WHERE wp.work_order_id=? ORDER BY wp.id`, id);
-  if (onlyIn(user, ['advisor', 'technician'])) wo.parts.forEach((p) => delete p.unit_cost);
+  if (onlyIn(user, NO_COST)) wo.parts.forEach((p) => delete p.unit_cost);
   wo.vehicle = get('SELECT * FROM vehicles WHERE id=?', wo.vehicle_id);
   wo.customer = get('SELECT * FROM customers WHERE id=?', wo.customer_id);
   wo.reception = wo.reception_id ? get('SELECT * FROM receptions WHERE id=?', wo.reception_id) : null;
@@ -1352,17 +1358,22 @@ route('GET', '/api/search', ANY, ({ query }) => (String(query.q || '').trim().le
 route('GET', '/api/meta', ROLES, () => ({ roles: ROLES, wo_statuses: WO_STATUSES }));
 
 // customer / vehicle full profiles
-route('GET', '/api/customers/:id/full', ANY, ({ params, user }) => {
+route('GET', '/api/customers/:id/full', CUST_READ, ({ params, user }) => {
   const c = getResource(RES.customers, params.id, user);
   c.vehicles = all('SELECT * FROM vehicles WHERE customer_id=? ORDER BY id DESC', c.id);
   c.invoices = hasAny(user, MONEY.concat(['advisor'])) ? all('SELECT i.id, i.no, i.date, i.total, i.paid, i.status, v.plate FROM invoices i LEFT JOIN vehicles v ON v.id=i.vehicle_id WHERE i.customer_id=? ORDER BY i.id DESC LIMIT 100', c.id) : [];
-  c.work_orders = all('SELECT w.id, w.no, w.date, w.status, v.plate, v.model FROM work_orders w LEFT JOIN vehicles v ON v.id=w.vehicle_id WHERE w.customer_id=? ORDER BY w.id DESC LIMIT 100', c.id);
+  c.work_orders = !hasAny(user, SHOP_READ) ? [] : all('SELECT w.id, w.no, w.date, w.status, v.plate, v.model FROM work_orders w LEFT JOIN vehicles v ON v.id=w.vehicle_id WHERE w.customer_id=? ORDER BY w.id DESC LIMIT 100', c.id);
   c.reminders = all("SELECT m.*, v.plate FROM reminders m LEFT JOIN vehicles v ON v.id=m.vehicle_id WHERE m.customer_id=? AND m.status IN ('pending','contacted','booked') ORDER BY due_date", c.id);
   return c;
 });
-route('GET', '/api/vehicles/:id/full', ANY, ({ params, user }) => {
+route('GET', '/api/vehicles/:id/full', CUST_READ, ({ params, user }) => {
   const v = getResource(RES.vehicles, params.id, user);
   v.customer = get('SELECT * FROM customers WHERE id=?', v.customer_id);
+  if (!hasAny(user, SHOP_READ)) { // customers-only viewer: no workshop records
+    Object.assign(v, { work_orders: [], history: [], parts_history: [], receptions: [], diagnoses: [] });
+    v.reminders = all('SELECT m.*, s.name_ar, s.name_en FROM reminders m LEFT JOIN service_types s ON s.id=m.service_type_id WHERE vehicle_id=? ORDER BY m.status, m.due_date', v.id);
+    return v;
+  }
   v.work_orders = all(`SELECT w.id, w.no, w.date, w.status, w.mileage, w.description, w.completed_at, i.no AS invoice_no, i.total AS invoice_total
                        FROM work_orders w LEFT JOIN invoices i ON i.id=w.invoice_id WHERE w.vehicle_id=? ORDER BY w.id DESC`, v.id);
   v.history = all(`SELECT w.id AS work_order_id, w.no, substr(COALESCE(w.completed_at,w.date),1,10) AS date, w.mileage, l.description, s.name_ar, s.name_en, e.name AS technician_name
@@ -1392,7 +1403,7 @@ route('POST', '/api/receptions/:id/work-order', SHOP, ({ params, user, body }) =
 });
 
 // work orders
-route('GET', '/api/work-orders/:id/full', ANY, ({ params, user }) => woFull(params.id, user));
+route('GET', '/api/work-orders/:id/full', SHOP_READ, ({ params, user }) => woFull(params.id, user));
 route('POST', '/api/work-orders/:id/status', SHOP, ({ params, body, user }) => { setWoStatus(Number(params.id), body.status, user); return woFull(params.id, user); });
 route('POST', '/api/work-orders/:id/labor', SHOP, ({ params, body, user }) => {
   assertWoEditable(params.id);
@@ -1504,11 +1515,11 @@ route('POST', '/api/invoices/:id/cancel', MGMT, ({ params, user }) => { cancelIn
 
 // purchases
 route('POST', '/api/purchases', ['admin', 'manager', 'accountant', 'storekeeper'], ({ body, user }) => createPurchase(body, user));
-route('GET', '/api/purchases/:id/full', ['admin', 'manager', 'accountant', 'storekeeper'], ({ params }) => purchaseFull(params.id));
+route('GET', '/api/purchases/:id/full', SUPP.concat(['v_suppliers']), ({ params }) => purchaseFull(params.id));
 route('POST', '/api/purchases/:id/payments', MONEY, ({ params, body, user }) => { tx(() => addPurchasePayment(Number(params.id), body, user)); return purchaseFull(params.id); });
 route('PUT', '/api/purchases/:id', MONEY, ({ params, body, user }) => editPurchase(Number(params.id), body, user));
 route('DELETE', '/api/purchases/:id', MGMT, ({ params, user }) => { deletePurchase(Number(params.id), user); return { ok: true }; });
-route('GET', '/api/suppliers/:id/statement', ['admin', 'manager', 'accountant', 'storekeeper'], ({ params, user }) => {
+route('GET', '/api/suppliers/:id/statement', SUPP.concat(['v_suppliers']), ({ params, user }) => {
   const s = getResource(RES.suppliers, params.id, user);
   const rows = [];
   for (const p of all('SELECT * FROM purchases WHERE supplier_id=?', s.id)) {
@@ -1760,7 +1771,7 @@ route('POST', '/api/attachments', ANY, ({ body, user }) => {
   audit(user, 'upload', ref_type, ref_id);
   return get('SELECT * FROM attachments WHERE id=?', id);
 });
-route('GET', '/api/attachments', ANY, ({ query }) => ({ rows: all('SELECT * FROM attachments WHERE ref_type=? AND ref_id=? ORDER BY id', query.ref_type, query.ref_id) }));
+route('GET', '/api/attachments', SHOP_READ, ({ query }) => ({ rows: all('SELECT * FROM attachments WHERE ref_type=? AND ref_id=? ORDER BY id', query.ref_type, query.ref_id) }));
 route('DELETE', '/api/attachments/:id', FRONT.concat(['technician']), ({ params }) => {
   const a = get('SELECT * FROM attachments WHERE id=?', params.id);
   if (a) {

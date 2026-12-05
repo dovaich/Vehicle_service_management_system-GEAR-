@@ -164,7 +164,11 @@ window.I18N = {
   count: ['العدد', 'Count'], purchases_total: ['إجمالي المشتريات', 'Purchases'], daily_sales: ['المبيعات اليومية', 'Daily sales'], profit_loss: ['الأرباح والخسائر', 'Profit & loss'],
   // users & settings
   role: ['الصلاحية', 'Role'], r_admin: ['مدير النظام', 'Administrator'], r_manager: ['مدير المركز', 'Manager'], r_advisor: ['مستشار خدمة / استقبال', 'Service advisor'],
-  r_technician: ['فني', 'Technician'], r_accountant: ['محاسب', 'Accountant'], r_storekeeper: ['أمين مخزن', 'Storekeeper'], r_viewer: ['مشاهد (مراجعة الفواتير فقط)', 'Viewer (invoices only)'], linked_employee: ['الموظف المرتبط', 'Linked employee'],
+  r_technician: ['فني', 'Technician'], r_accountant: ['محاسب', 'Accountant'], r_storekeeper: ['أمين مخزن', 'Storekeeper'], r_viewer: ['مشاهد (مراجعة فقط)', 'Viewer (read only)'],
+  r_v_customers: ['👁 العملاء والسيارات', '👁 Customers & vehicles'], r_v_workshop: ['👁 الاستلام والتشخيص وأوامر الشغل', '👁 Check-in, diagnosis & work orders'], r_v_store: ['👁 المخزون وحركته', '👁 Inventory & stock moves'], r_v_suppliers: ['👁 الموردين والمشتريات', '👁 Suppliers & purchases'],
+  view_areas: ['أقسام يشوفها بس (مشاهدة من غير تعديل)', 'Read-only areas (view, no editing)'],
+  view_areas_help: ['للمشاهد: اختار الأقسام اللي يقدر يفتحها ويدوّر فيها، من غير ما يضيف أو يعدّل أو يمسح. الفواتير مفتوحة له دايماً. أسعار التكلفة مش بتظهر له.', 'For the viewer: areas they can open and search, without adding, editing or deleting. Invoices are always open to them. Cost prices stay hidden.'],
+  viewer_help: ['يراجع الفواتير، وكمان الأقسام اللي تختارها له في "أقسام يشوفها بس" (العملاء، أوامر الشغل، المخزون، الموردين) من غير أي تعديل', 'Reviews invoices, plus the read-only areas you pick (customers, work orders, inventory, suppliers), without editing anything'], linked_employee: ['الموظف المرتبط', 'Linked employee'],
   extra_roles: ['صلاحيات إضافية', 'Extra roles'],
   extra_roles_help: ['المستخدم ياخد صلاحيات الأدوار دي كمان بجانب صلاحيته الأساسية (مثلاً محاسب + أمين مخزن)', 'The user also gets these roles on top of the main role (e.g. accountant + storekeeper)'],
   password_hint: ['اتركها فارغة لعدم التغيير', 'Leave blank to keep'], center_info: ['بيانات المركز', 'Center information'], center_name_ar: ['اسم المركز (عربي)', 'Center name (Arabic)'],

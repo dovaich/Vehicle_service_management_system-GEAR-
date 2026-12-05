@@ -6,11 +6,11 @@
   G.MENU = [
     { group: null, items: [['#/', 'nav_dashboard', '📊', '*']] },
     { group: 'nav_front', items: [
-      ['#/appointments', 'appointments', '📅', R.FRONT], ['#/receptions', 'receptions', '🚘', R.FRONT], ['#/customers', 'customers', '👥', '*'],
-      ['#/vehicles', 'vehicles', '🚗', '*'], ['#/reminders', 'reminders', '🔔', R.FRONT]] },
-    { group: 'nav_workshop', items: [['#/diagnoses', 'diagnoses', '🩺', R.SHOP], ['#/work-orders', 'work_orders', '🔧', '*']] },
+      ['#/appointments', 'appointments', '📅', R.APPT_READ], ['#/receptions', 'receptions', '🚘', R.RECEP_READ], ['#/customers', 'customers', '👥', R.CUST_READ],
+      ['#/vehicles', 'vehicles', '🚗', R.CUST_READ], ['#/reminders', 'reminders', '🔔', R.FRONT]] },
+    { group: 'nav_workshop', items: [['#/diagnoses', 'diagnoses', '🩺', R.DIAG_READ], ['#/work-orders', 'work_orders', '🔧', R.SHOP_READ]] },
     { group: 'nav_finance', items: [['#/invoices', 'invoices', '🧾', R.INV_READ], ['#/cash', 'cash', '💰', R.MONEY], ['#/reports', 'reports', '📈', R.MONEY]] },
-    { group: 'nav_store', items: [['#/parts', 'parts', '📦', '*'], ['#/stock-moves', 'stock_moves', '🔄', R.SUPP], ['#/purchases', 'purchases', '🛒', R.SUPP], ['#/suppliers', 'suppliers', '🏭', R.SUPP]] },
+    { group: 'nav_store', items: [['#/parts', 'parts', '📦', R.STORE_READ], ['#/stock-moves', 'stock_moves', '🔄', R.MOVES_READ], ['#/purchases', 'purchases', '🛒', R.SUPP_READ], ['#/suppliers', 'suppliers', '🏭', R.SUPP_READ]] },
     { group: 'nav_hr', items: [['#/employees', 'employees', '🧑‍🔧', R.MGMT], ['#/attendance', 'attendance', '🕘', '*'], ['#/bonuses', 'bonuses', '🎁', R.MONEY]] },
     { group: 'nav_admin', items: [['#/service-types', 'service_types', '🛠', R.MGMT], ['#/users', 'users', '🔐', R.ADMIN], ['#/settings', 'settings', '⚙', R.ADMIN], ['#/audit', 'audit', '📜', R.ADMIN]] },
   ];
@@ -49,8 +49,8 @@
       <nav class="bottom-nav">
         ${G.viewerOnly() ? `<a href="#/invoices"><span>🧾</span><small>${t('invoices')}</small></a>` : `<a href="#/"><span>📊</span><small>${t('nav_dashboard')}</small></a>`}
         ${G.can(R.FRONT) ? `<a href="#/receptions/new"><span>🚘</span><small>${t('reception')}</small></a>` : ''}
-        ${G.viewerOnly() ? '' : `<a href="#/work-orders"><span>🔧</span><small>${t('work_orders')}</small></a>`}
-        ${G.viewerOnly() ? '' : G.can(R.FRONT) ? `<a href="#/reminders"><span>🔔</span><small>${t('reminders')}</small></a>` : `<a href="#/parts"><span>📦</span><small>${t('parts')}</small></a>`}
+        ${G.can(R.SHOP_READ) ? `<a href="#/work-orders"><span>🔧</span><small>${t('work_orders')}</small></a>` : ''}
+        ${G.viewerOnly() ? (G.can(['v_store']) ? `<a href="#/parts"><span>📦</span><small>${t('parts')}</small></a>` : G.can(['v_customers']) ? `<a href="#/customers"><span>👥</span><small>${t('customers')}</small></a>` : '') : G.can(R.FRONT) ? `<a href="#/reminders"><span>🔔</span><small>${t('reminders')}</small></a>` : `<a href="#/parts"><span>📦</span><small>${t('parts')}</small></a>`}
         <a href="javascript:void 0" data-burger><span>☰</span><small>${t('menu')}</small></a>
       </nav>`;
     app.querySelectorAll('[data-burger]').forEach((b) => b.onclick = () => document.body.classList.toggle('nav-open'));

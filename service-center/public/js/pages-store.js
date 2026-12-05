@@ -49,7 +49,7 @@
       el.querySelectorAll('[data-adj]').forEach((b) => b.onclick = () => adjustDialog(rows[b.closest('tr').dataset.i], reload));
       el.querySelectorAll('[data-mv]').forEach((b) => b.onclick = () => { location.hash = `#/stock-moves?part_id=${rows[b.closest('tr').dataset.i].id}`; });
     },
-  }));
+  }), R.STORE_READ);
 
   // review counter sales recorded without an invoice (older Firebase versions): link / return to stock
   const orphansDialog = async (done) => {
@@ -84,18 +84,18 @@
       { key: 'notes', hideMobile: true }, { key: 'user_name', label: t('user'), hideMobile: true },
     ],
     csvColumns: [{ key: 'date' }, { key: 'part_no' }, { key: 'name_en' }, { key: 'type', csv: (r) => mvLabel(r.type) }, { key: 'qty' }, { key: 'unit_cost' }, { key: 'ref_type' }, { key: 'ref_id' }, { key: 'notes' }],
-  }), R.SUPP);
+  }), R.MOVES_READ);
 
   G.openOrphans = () => orphansDialog(() => G.route());
 
   // ---------------- suppliers ----------------
   const supplierFields = [{ name: 'name', required: true, span: 2 }, { name: 'contact' }, { name: 'phone', type: 'tel' }, { name: 'email', type: 'email' }, { name: 'tax_no' }, { name: 'address', span: 2 }, { name: 'opening_balance', type: 'number', help: G.tl('موجب = مستحق للمورد', 'positive = we owe the supplier') }, { name: 'notes', type: 'textarea', span: 2 }];
   G.addRoute('/suppliers', (view) => G.listPage(view, {
-    title: t('suppliers'), res: 'suppliers', csvName: 'suppliers', fields: supplierFields,
+    title: t('suppliers'), res: 'suppliers', csvName: 'suppliers', fields: supplierFields, canWrite: G.can(R.SUPP),
     rowLink: (r) => `#/suppliers/${r.id}`,
     columns: [{ key: 'name', render: (r) => `<b>${esc(r.name)}</b>` }, { key: 'contact' }, { key: 'phone', render: (r) => G.contactBtns(r.phone) || '' }, { key: 'email', hideMobile: true },
-      { key: 'balance', label: t('payables'), cls: 'num', render: (r) => `<b class="${r.balance > 0 ? 'neg' : ''}">${G.money(r.balance)}</b>` }, G.rowActions(true, G.can(R.MGMT))].filter(Boolean),
-  }), R.SUPP);
+      { key: 'balance', label: t('payables'), cls: 'num', render: (r) => `<b class="${r.balance > 0 ? 'neg' : ''}">${G.money(r.balance)}</b>` }, G.rowActions(G.can(R.SUPP), G.can(R.MGMT))].filter(Boolean),
+  }), R.SUPP_READ);
 
   // supplier statement: one renderer for screen, print and PDF
   const stType = (r) => (r.type === 'opening' ? t('opening_balance') : r.type === 'purchase' ? t('purchase') : r.type === 'purchase_return' ? t('purchase_return') : t('c_' + r.type));
@@ -144,7 +144,7 @@
     const s = d.supplier;
     const st = { from: '', to: '', items: true };
     view.innerHTML = `<div class="page-head"><h2>🏭 ${esc(s.name)}</h2><div class="head-actions">${G.contactBtns(s.phone)}
-        <a class="btn" href="#/purchases/new?supplier_id=${s.id}">🛒 ${t('new_purchase')}</a>
+        ${G.can(R.SUPP) ? `<a class="btn" href="#/purchases/new?supplier_id=${s.id}">🛒 ${t('new_purchase')}</a>` : ''}
         ${G.can(R.MONEY) ? `<button class="btn btn-primary" data-pay>💵 ${t('pay_supplier')}</button>` : ''}
         <button class="btn" data-pdf>📄 ${t('st_pdf')}</button><button class="btn" data-pr>🖨 ${t('print')}</button></div></div>
       <div class="card info-grid">${G.info(t('contact'), s.contact)}${G.info(t('phone'), s.phone)}${G.info(t('email'), s.email)}${G.info(t('tax_no'), s.tax_no)}${G.info(t('address'), s.address)}
@@ -190,20 +190,20 @@
         onSubmit: async (dd, close) => { await G.post(`/api/suppliers/${s.id}/payments`, dd); close(); G.toast(t('saved')); G.route(); },
       });
     };
-  }, R.SUPP);
+  }, R.SUPP_READ);
 
   // ---------------- purchases ----------------
   G.addRoute('/purchases', (view) => G.listPage(view, {
-    title: t('purchases'), res: 'purchases', csvName: 'purchases',
+    title: t('purchases'), res: 'purchases', csvName: 'purchases', canWrite: G.can(R.SUPP),
     onNew: () => { location.hash = '#/purchases/new'; },
-    extraButtons: `<a class="btn" href="#/purchases/new?return=1">↩ ${t('purchase_return')}</a>`,
+    extraButtons: G.can(R.SUPP) ? `<a class="btn" href="#/purchases/new?return=1">↩ ${t('purchase_return')}</a>` : '',
     filters: [{ name: 'status', type: 'select', options: [['unpaid', t('unpaid')], ['partial', t('partial')], ['paid', t('paid_full')]] }, { name: 'from', type: 'date' }, { name: 'to', type: 'date' }],
     rowLink: (r) => `#/purchases/${r.id}`,
     columns: [{ key: 'no', render: (r) => `<b>${esc(r.no)}</b> ${r.is_return ? G.badge('purchase_return') : ''}` }, { key: 'date' }, { key: 'supplier_name', label: t('supplier') }, { key: 'supplier_invoice_no', hideMobile: true },
       { key: 'total', cls: 'num', render: (r) => G.money(r.total) }, { key: 'paid', cls: 'num', render: (r) => G.money(r.paid) }, { key: 'status', render: (r) => G.badge(r.status, r.status === 'paid' ? 'paid_' : '') },
       ...(G.can(R.MGMT) ? [{ key: 'a', label: '', cls: 'actions-col', render: () => `<button class="icon-btn danger" data-delpo title="${t('delete')}">🗑</button>` }] : [])],
     bind: (el, rows, reload) => el.querySelectorAll('[data-delpo]').forEach((b) => b.onclick = () => G.deletePurchase(rows[b.closest('tr').dataset.i], reload)),
-  }), R.SUPP);
+  }), R.SUPP_READ);
   G.deletePurchase = async (p, after) => {
     const lines = [`${t('delete')} ${p.no}?`, p.is_return ? t('delete_purchase_return_warn') : t('delete_purchase_warn')];
     if (Number(p.paid) > 0) lines.push(`${t('paid')}: ${G.money(p.paid)} ← ${t('delete_purchase_paid')}`);
@@ -379,5 +379,5 @@
     const db = view.querySelector('[data-del]');
     if (db) db.onclick = () => G.deletePurchase(d, () => { location.hash = '#/purchases'; });
     G.bindTxActions(view, d.payments, () => G.route());
-  }, R.SUPP);
+  }, R.SUPP_READ);
 })();

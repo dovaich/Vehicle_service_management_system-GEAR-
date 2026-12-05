@@ -114,7 +114,7 @@
       { key: 'created_at', hideMobile: true, render: (r) => G.fdate(r.created_at) },
       G.rowActions(G.can(R.FRONT), G.can(R.MGMT)),
     ].filter(Boolean),
-  }));
+  }), R.CUST_READ);
 
   G.addRoute('/customers/:id', async (view, p) => {
     const c = await G.get(`/api/customers/${p.id}/full`);
@@ -142,7 +142,7 @@
       title: t('add_vehicle'), wide: true, fields: G.vehicleFields({}, false), extra: datalists(),
       onSubmit: async (d, close) => { d.customer_id = c.id; const v = await G.post('/api/vehicles', d); close(); G.toast(t('saved')); location.hash = `#/vehicles/${v.id}`; },
     });
-  });
+  }, R.CUST_READ);
   const info = (label, val, raw) => `<div class="info"><small>${esc(label)}</small><div>${raw ? val : esc(val || '-')}</div></div>`;
   G.info = info;
 
@@ -161,7 +161,7 @@
       { key: 'mileage', cls: 'num', render: (r) => G.int(r.mileage) },
       G.rowActions(G.can(R.FRONT), G.can(R.MGMT)),
     ].filter(Boolean),
-  }));
+  }), R.CUST_READ);
 
   G.addRoute('/vehicles/:id', async (view, p) => {
     const v = await G.get(`/api/vehicles/${p.id}/full`);
@@ -215,7 +215,7 @@
       });
     },
     onSubmit: async (d, close) => { if (row.id) await G.put(`/api/appointments/${row.id}`, d); else await G.post('/api/appointments', d); close(); G.toast(t('saved')); done && done(); },
-  });
+  }, R.CUST_READ);
 
   G.addRoute('/appointments', (view) => G.listPage(view, {
     title: t('appointments'), res: 'appointments', canWrite: G.can(R.FRONT), csvName: 'appointments',
@@ -232,7 +232,7 @@
       { key: 'go', label: '', render: (r) => (r.status === 'scheduled' && r.vehicle_id ? `<a class="btn btn-sm btn-primary" href="#/receptions/new?vehicle_id=${r.vehicle_id}&appointment_id=${r.id}">${t('start_checkin')}</a>` : '') },
       G.rowActions(G.can(R.FRONT), G.can(R.FRONT)),
     ].filter(Boolean),
-  }), R.FRONT);
+  }), R.APPT_READ);
 
   // ---------------- receptions (check-in) ----------------
   G.addRoute('/receptions', (view) => G.listPage(view, {
@@ -247,7 +247,7 @@
       { key: 'complaints', hideMobile: true, render: (r) => esc((r.complaints || '').slice(0, 60)) },
       { key: 'advisor_name', label: t('advisor'), hideMobile: true }, { key: 'status', render: (r) => G.badge(r.status, 'st_') },
     ],
-  }), R.FRONT);
+  }), R.RECEP_READ);
 
   const receptionForm = async (view, rec, query) => {
     const isNew = !rec.id;
@@ -389,7 +389,7 @@
     view.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => G.diagnosisDialog(diags[b.closest('tr').dataset.i], () => G.route()));
     const wb = view.querySelector('[data-wo]');
     if (wb) wb.onclick = async () => { try { const w = await G.post(`/api/receptions/${r.id}/work-order`, {}); location.hash = `#/work-orders/${w.id}`; } catch (e) { G.fail(e); } };
-  }, R.FRONT.concat(['technician']));
+  }, R.RECEP1_READ);
 
   // ---------------- diagnoses ----------------
   G.diagnosisDialog = (row, done) => G.formDialog({
@@ -443,7 +443,7 @@
         location.hash = `#/work-orders/${w.id}`;
       } catch (e) { G.fail(e); }
     }),
-  }), R.SHOP);
+  }), R.DIAG_READ);
   const estimateText = (r) => G.tl(
     `عميلنا العزيز ${r.customer_name || ''}\nنتيجة فحص سيارتكم ${r.plate || ''} ${r.model || ''}:\n${r.findings || ''}\nالإصلاحات المقترحة:\n${r.recommendations || ''}\nالتكلفة التقديرية: ${G.num(r.estimated_cost)} ${G.settings.currency}\nبرجاء الرد بالموافقة.\n${G.settings.center_name_ar}`,
     `Dear ${r.customer_name || ''}\nDiagnosis for your ${r.plate || ''} ${r.model || ''}:\n${r.findings || ''}\nRecommended repairs:\n${r.recommendations || ''}\nEstimated cost: ${G.num(r.estimated_cost)} ${G.settings.currency}\nPlease reply to approve.\n${G.settings.center_name_en}`);

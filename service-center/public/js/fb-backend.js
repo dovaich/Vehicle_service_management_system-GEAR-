@@ -69,6 +69,10 @@ function init() {
   const ANY = ROLES.filter((r) => r !== 'viewer'); const INV_READ = ['admin', 'manager', 'advisor', 'accountant', 'viewer']; const FRONT = ['admin', 'manager', 'advisor']; const SHOP = ['admin', 'manager', 'advisor', 'technician'];
   const MONEY = ['admin', 'manager', 'accountant']; const STORE = ['admin', 'manager', 'storekeeper']; const MGMT = ['admin', 'manager'];
   const SUPP = ['admin', 'manager', 'accountant', 'storekeeper']; const BILL = ['admin', 'manager', 'advisor', 'accountant'];
+  // extra read-only areas the admin can open for a user (mostly the viewer); stored in extra_roles
+  const VIEWS = ['v_customers', 'v_workshop', 'v_store', 'v_suppliers'];
+  const CUST_READ = ANY.concat(['v_customers', 'v_workshop']); const SHOP_READ = ANY.concat(['v_workshop']); const SUPP_READ = SUPP.concat(['v_suppliers']);
+  const NO_COST = ['advisor', 'technician', 'viewer', ...VIEWS];
   let me = null;
   const loadMe = async (u) => {
     if (!u) { me = null; return; }
@@ -86,7 +90,7 @@ function init() {
   const isPriv = (a) => !!a && a.in_reports !== undefined && a.in_reports !== null && Number(a.in_reports) === 0;
   const privLegId = (refId, dir) => `pt_${refId}_${dir}`;
   const flip = (dir) => (dir === 'in' ? 'out' : 'in');
-  const parseRoles = (v) => (Array.isArray(v) ? v : String(v || '').split(',')).map((x) => String(x).trim()).filter((x) => ROLES.includes(x));
+  const parseRoles = (v) => (Array.isArray(v) ? v : String(v || '').split(',')).map((x) => String(x).trim()).filter((x) => ROLES.includes(x) || VIEWS.includes(x));
   const publicMe = () => ({ id: me.id, username: me.username, name: me.name, role: me.role, roles: me.roles, employee_id: me.employee_id });
   const need = (roles) => { if (!me) throw new ApiError(401, 'unauthorized'); if (!hasAny(roles)) throw new ApiError(403, 'forbidden'); };
   const toEmail = (u) => `${String(u).trim().toLowerCase()}@${EMAIL_DOMAIN}`;
@@ -133,7 +137,7 @@ function init() {
     customers: {
       cols: ['name', 'phone', 'phone2', 'email', 'address', 'type', 'tax_no', 'notes'], required: ['name'],
       kw: (r) => [r.name, r.phone, r.phone2, r.email, r.tax_no, r.plates], order: ['created_at', 'desc'], filters: ['type'],
-      read: ANY, write: FRONT,
+      read: CUST_READ, write: FRONT,
       onCreate: (d) => { d.balance = 0; d.vehicles_count = 0; d.plates = ''; },
       async afterUpdate(id, d) {
         if (d.name === undefined && d.phone === undefined) return;
@@ -147,7 +151,7 @@ function init() {
     vehicles: {
       cols: ['customer_id', 'plate', 'vin', 'make', 'series', 'model', 'chassis_code', 'year', 'color', 'engine', 'fuel', 'transmission', 'mileage', 'warranty_until', 'notes'],
       required: ['customer_id'], kw: (r) => [r.plate, r.vin, r.model, r.series, r.chassis_code, r.customer_name, r.customer_phone],
-      order: ['created_at', 'desc'], filters: ['customer_id', 'series'], read: ANY, write: FRONT,
+      order: ['created_at', 'desc'], filters: ['customer_id', 'series'], read: CUST_READ, write: FRONT,
       async beforeSave(d, old) {
         const cid = d.customer_id || (old && old.customer_id);
         if (d.customer_id && (!old || d.customer_id !== old.customer_id)) Object.assign(d, custInfo(await mustRow('customers', d.customer_id)));
@@ -170,12 +174,12 @@ function init() {
     service_types: {
       cols: ['code', 'name_ar', 'name_en', 'category', 'labor_hours', 'labor_price', 'interval_km', 'interval_months', 'active'], required: ['name_en'],
       kw: (r) => [r.code, r.name_ar, r.name_en, r.category], order: ['category', 'asc'], small: true, filters: ['category', 'active'],
-      numeric: ['labor_hours', 'labor_price', 'interval_km', 'interval_months', 'active'], read: ANY, write: MGMT, after: () => { cache.st = null; },
+      numeric: ['labor_hours', 'labor_price', 'interval_km', 'interval_months', 'active'], read: SHOP_READ, write: MGMT, after: () => { cache.st = null; },
     },
     appointments: {
       cols: ['customer_id', 'vehicle_id', 'date', 'time', 'service', 'advisor_id', 'status', 'notes'], required: ['customer_id', 'date'],
       kw: (r) => [r.customer_name, r.customer_phone, r.plate, r.service], order: ['date', 'desc'], dateCol: 'date', filters: ['status', 'customer_id', 'vehicle_id'],
-      read: ANY, write: FRONT, defaults: { status: 'scheduled' },
+      read: ANY.concat(['v_customers']), write: FRONT, defaults: { status: 'scheduled' },
       async beforeSave(d, old) {
         if (d.customer_id && (!old || d.customer_id !== old.customer_id)) Object.assign(d, custInfo(await mustRow('customers', d.customer_id)));
         if (d.vehicle_id !== undefined) { const v = d.vehicle_id ? await getRow('vehicles', d.vehicle_id) : null; Object.assign(d, { plate: v ? v.plate : null, model: v ? v.model : null, series: v ? v.series : null }); }
@@ -185,7 +189,7 @@ function init() {
     receptions: {
       cols: ['vehicle_id', 'customer_id', 'date', 'mileage', 'fuel_level', 'complaints', 'checklist', 'damages', 'belongings', 'warning_lights', 'advisor_id', 'advisor_ids', 'expected_delivery', 'driver_name', 'driver_phone', 'status', 'notes'],
       required: ['vehicle_id'], kw: (r) => [r.no, r.customer_name, r.customer_phone, r.plate, r.vin], order: ['date', 'desc'], dateCol: 'date',
-      filters: ['status', 'vehicle_id', 'customer_id'], read: ANY, write: FRONT, defaults: { status: 'open' }, numeric: ['mileage'],
+      filters: ['status', 'vehicle_id', 'customer_id'], read: SHOP_READ, write: FRONT, defaults: { status: 'open' }, numeric: ['mileage'],
       async beforeSave(d, old) {
         if (d.vehicle_id && (!old || d.vehicle_id !== old.vehicle_id)) {
           const v = await mustRow('vehicles', d.vehicle_id);
@@ -199,7 +203,7 @@ function init() {
     diagnoses: {
       cols: ['reception_id', 'vehicle_id', 'technician_id', 'date', 'tool', 'fault_codes', 'findings', 'recommendations', 'estimated_cost', 'estimated_hours', 'approval', 'notes'],
       required: ['vehicle_id'], kw: (r) => [r.plate, r.vin, r.customer_name, r.fault_codes, r.reception_no], order: ['date', 'desc'], dateCol: 'date',
-      filters: ['approval', 'vehicle_id', 'reception_id', 'technician_id'], read: ANY, write: SHOP, defaults: { approval: 'pending' }, numeric: ['estimated_cost', 'estimated_hours'],
+      filters: ['approval', 'vehicle_id', 'reception_id', 'technician_id'], read: SHOP_READ, write: SHOP, defaults: { approval: 'pending' }, numeric: ['estimated_cost', 'estimated_hours'],
       async beforeSave(d, old) {
         if (d.reception_id && (!old || d.reception_id !== old.reception_id)) {
           const r = await getRow('receptions', d.reception_id);
@@ -219,7 +223,7 @@ function init() {
     work_orders: {
       cols: ['reception_id', 'diagnosis_id', 'vehicle_id', 'customer_id', 'date', 'mileage', 'priority', 'bay', 'advisor_id', 'advisor_ids', 'description', 'qc_checklist', 'qc_by', 'notes'],
       required: ['vehicle_id'], kw: (r) => [r.no, r.customer_name, r.customer_phone, r.plate, r.vin], order: ['date', 'desc'], dateCol: 'date',
-      filters: ['status', 'vehicle_id', 'customer_id', 'priority'], read: ANY, write: SHOP, numeric: ['mileage'],
+      filters: ['status', 'vehicle_id', 'customer_id', 'priority'], read: SHOP_READ, write: SHOP, numeric: ['mileage'],
       defaults: { status: 'open', priority: 'normal', active: true, labor: [], parts: [], labor_total: 0, parts_total: 0, technicians: '' },
       async beforeSave(d, old) {
         if (d.vehicle_id && (!old || d.vehicle_id !== old.vehicle_id)) {
@@ -242,7 +246,7 @@ function init() {
     },
     suppliers: {
       cols: ['name', 'contact', 'phone', 'email', 'address', 'tax_no', 'opening_balance', 'notes'], required: ['name'],
-      kw: (r) => [r.name, r.contact, r.phone, r.email], order: ['name', 'asc'], small: true, read: SUPP, write: SUPP, numeric: ['opening_balance'],
+      kw: (r) => [r.name, r.contact, r.phone, r.email], order: ['name', 'asc'], small: true, read: SUPP_READ, write: SUPP, numeric: ['opening_balance'],
       onCreate: (d) => { d.balance = num(d.opening_balance); },
       onUpdate: (d, old) => { if (d.opening_balance !== undefined) d.balance = inc(r2(num(d.opening_balance) - num(old.opening_balance))); },
       async beforeDelete(id) { if ((await all('purchases', W('supplier_id', '==', id), L(1))).length) throw bad('supplier_has_purchases'); },
@@ -250,8 +254,8 @@ function init() {
     parts: {
       cols: ['part_no', 'oem_no', 'name_ar', 'name_en', 'category', 'brand', 'unit', 'min_qty', 'cost', 'price', 'location', 'supplier_id', 'active', 'notes'],
       required: ['name_en'], kw: (r) => [r.part_no, r.oem_no, r.name_ar, r.name_en, r.category, r.brand, r.location], order: ['name_en', 'asc'],
-      filters: ['category', 'supplier_id', 'active'], special: { low: ['low', '==', true] }, read: ANY, write: STORE, numeric: ['min_qty', 'cost', 'price', 'active'],
-      hideFor: { roles: ['advisor', 'technician'], cols: ['cost', 'stock_value'] }, defaults: { active: 1, unit: 'pcs' },
+      filters: ['category', 'supplier_id', 'active'], special: { low: ['low', '==', true] }, read: ANY.concat(['v_store']), write: STORE, numeric: ['min_qty', 'cost', 'price', 'active'],
+      hideFor: { roles: NO_COST, cols: ['cost', 'stock_value'] }, defaults: { active: 1, unit: 'pcs' },
       async beforeSave(d, old) {
         if (d.supplier_id !== undefined) { const s = d.supplier_id ? await getRow('suppliers', d.supplier_id) : null; d.supplier_name = s ? s.name : null; }
         if (!old) { d._opening = num(d.qty_open); d.qty = 0; }
@@ -260,10 +264,10 @@ function init() {
       },
       async afterCreate(id, d) { if (d._opening > 0) await stockMove(id, 'in', d._opening, num(d.cost), 'opening', null, 'Opening stock'); },
     },
-    stock_moves: { cols: [], kw: (r) => [r.part_no, r.name_en, r.name_ar, r.notes, r.ref_type], order: ['date', 'desc'], dateCol: 'date', filters: ['part_id', 'type'], read: SUPP, write: [], noCreate: true, noUpdate: true, noDelete: true },
+    stock_moves: { cols: [], kw: (r) => [r.part_no, r.name_en, r.name_ar, r.notes, r.ref_type], order: ['date', 'desc'], dateCol: 'date', filters: ['part_id', 'type'], read: SUPP.concat(['v_store']), write: [], noCreate: true, noUpdate: true, noDelete: true },
     purchases: {
       cols: ['supplier_invoice_no', 'notes', 'date'], kw: (r) => [r.no, r.supplier_invoice_no, r.supplier_name], order: ['created_at', 'desc'], dateCol: 'date',
-      filters: ['supplier_id', 'status', 'is_return'], read: SUPP, write: SUPP, noCreate: true, noDelete: true,
+      filters: ['supplier_id', 'status', 'is_return'], read: SUPP_READ, write: SUPP, noCreate: true, noDelete: true,
     },
     invoices: {
       cols: ['notes'], kw: (r) => [r.no, r.customer_name, r.customer_phone, r.plate, r.work_order_no], order: ['created_at', 'desc'], dateCol: 'date',
@@ -330,7 +334,7 @@ function init() {
     reminders: {
       cols: ['vehicle_id', 'customer_id', 'service_type_id', 'title', 'due_date', 'due_mileage', 'status', 'notes'], required: ['vehicle_id'],
       kw: (r) => [r.plate, r.customer_name, r.customer_phone, r.title, r.service_name_ar, r.service_name_en], order: ['due_date', 'asc'], dateCol: 'due_date',
-      filters: ['status', 'vehicle_id', 'customer_id'], read: ANY, write: FRONT, numeric: ['due_mileage'], defaults: { status: 'pending' },
+      filters: ['status', 'vehicle_id', 'customer_id'], read: ANY.concat(['v_customers']), write: FRONT, numeric: ['due_mileage'], defaults: { status: 'pending' },
       async beforeSave(d, old) {
         if (d.vehicle_id && (!old || d.vehicle_id !== old.vehicle_id)) {
           const v = await mustRow('vehicles', d.vehicle_id);
@@ -635,10 +639,10 @@ function init() {
   async function woFull(id) {
     const wo = await getResource('work_orders', id);
     const sts = await serviceTypes();
-    const e = await emps();
-    wo.labor = (wo.labor || []).map((l) => { const s = sts.find((x) => x.id === l.service_type_id) || {}; return { ...l, technician_name: (e.find((x) => x.id === l.technician_id) || {}).name || null, service_name_ar: s.name_ar, service_name_en: s.name_en, service_code: s.code }; });
-    wo.parts = (wo.parts || []).map((p) => ({ ...p, technician_name: (e.find((x) => x.id === p.technician_id) || {}).name || null }));
-    if (onlyIn(['advisor', 'technician'])) wo.parts.forEach((p) => delete p.unit_cost);
+    const e = hasAny(ANY) ? await emps() : []; // a viewer cannot read staff records: names saved on the lines are used
+    wo.labor = (wo.labor || []).map((l) => { const s = sts.find((x) => x.id === l.service_type_id) || {}; return { ...l, technician_name: (e.find((x) => x.id === l.technician_id) || {}).name || l.technician_name || null, service_name_ar: s.name_ar, service_name_en: s.name_en, service_code: s.code }; });
+    wo.parts = (wo.parts || []).map((p) => ({ ...p, technician_name: (e.find((x) => x.id === p.technician_id) || {}).name || p.technician_name || null }));
+    if (onlyIn(NO_COST)) wo.parts.forEach((p) => delete p.unit_cost);
     wo.vehicle = await getRow('vehicles', wo.vehicle_id) || {};
     wo.customer = await getRow('customers', wo.customer_id) || {};
     delete wo.vehicle.kw; delete wo.customer.kw;
@@ -650,7 +654,9 @@ function init() {
   const serviceTypes = async () => { if (!cache.st) cache.st = await all('service_types'); return cache.st; };
   async function saveLines(id, labor, parts) {
     const e = await emps();
-    const techs = [...new Set(labor.map((l) => (e.find((x) => x.id === l.technician_id) || {}).name).filter(Boolean))].join(',');
+    const nm = (id) => (e.find((x) => x.id === id) || {}).name || null;
+    for (const l of labor.concat(parts)) l.technician_name = l.technician_id ? nm(l.technician_id) : null; // so viewers see the name too
+    const techs = [...new Set(labor.map((l) => nm(l.technician_id)).filter(Boolean))].join(',');
     await F.updateDoc(ref('work_orders', id), { labor, parts, labor_total: r2(labor.reduce((s, l) => s + l.amount, 0)), parts_total: r2(parts.reduce((s, l) => s + l.amount, 0)), technicians: techs });
   }
   async function editableWo(id) {
@@ -1441,26 +1447,31 @@ function init() {
   route('GET', '/api/search', ANY, ({ query }) => (String(query.q || '').trim().length < 2 ? {} : globalSearch(String(query.q).trim())));
   route('GET', '/api/meta', ROLES, () => ({ roles: ROLES, wo_statuses: WO_STATUSES }));
 
-  route('GET', '/api/customers/:id/full', ANY, async ({ params }) => {
+  route('GET', '/api/customers/:id/full', CUST_READ, async ({ params }) => {
     const c = await getResource('customers', params.id);
     const byDate = (a, b) => (String(a.date) < String(b.date) ? 1 : -1);
     c.vehicles = (await all('vehicles', W('customer_id', '==', c.id))).map((v) => { delete v.kw; return v; });
     c.invoices = hasAny(BILL) ? (await all('invoices', W('customer_id', '==', c.id), L(200))).sort(byDate).map((i) => ({ id: i.id, no: i.no, date: i.date, total: i.total, paid: i.paid, status: i.status, plate: i.plate })) : [];
-    c.work_orders = (await all('work_orders', W('customer_id', '==', c.id), L(200))).sort(byDate).map((w) => ({ id: w.id, no: w.no, date: w.date, status: w.status, plate: w.plate, model: w.model }));
+    c.work_orders = !hasAny(SHOP_READ) ? [] : (await all('work_orders', W('customer_id', '==', c.id), L(200))).sort(byDate).map((w) => ({ id: w.id, no: w.no, date: w.date, status: w.status, plate: w.plate, model: w.model }));
     c.reminders = (await all('reminders', W('customer_id', '==', c.id), W('open', '==', true))).sort((a, b) => (a.due_date < b.due_date ? -1 : 1));
     return c;
   });
-  route('GET', '/api/vehicles/:id/full', ANY, async ({ params }) => {
+  route('GET', '/api/vehicles/:id/full', CUST_READ, async ({ params }) => {
     const v = await getResource('vehicles', params.id);
     v.customer = (await getRow('customers', v.customer_id)) || {};
+    if (!hasAny(SHOP_READ)) { // customers-only viewer: no workshop records
+      Object.assign(v, { work_orders: [], history: [], parts_history: [], receptions: [], diagnoses: [] });
+      v.reminders = (await all('reminders', W('vehicle_id', '==', v.id))).map((r) => ({ ...r, name_ar: r.service_name_ar, name_en: r.service_name_en })).sort((a, b) => (a.due_date < b.due_date ? -1 : 1));
+      return v;
+    }
     const wos = (await all('work_orders', W('vehicle_id', '==', v.id))).sort((a, b) => (a.date < b.date ? 1 : -1));
-    const sts = await serviceTypes(); const e = await emps();
+    const sts = await serviceTypes(); const e = hasAny(ANY) ? await emps() : [];
     v.work_orders = wos.map((w) => ({ id: w.id, no: w.no, date: w.date, status: w.status, mileage: w.mileage, description: w.description, completed_at: w.completed_at, invoice_no: w.invoice_no }));
-    v.history = wos.filter((w) => ['completed', 'delivered'].includes(w.status)).flatMap((w) => (w.labor || []).map((l) => { const s = sts.find((x) => x.id === l.service_type_id) || {}; return { work_order_id: w.id, no: w.no, date: String(w.completed_at || w.date).slice(0, 10), mileage: w.mileage, description: l.description, name_ar: s.name_ar, name_en: s.name_en, technician_name: (e.find((x) => x.id === l.technician_id) || {}).name }; }));
+    v.history = wos.filter((w) => ['completed', 'delivered'].includes(w.status)).flatMap((w) => (w.labor || []).map((l) => { const s = sts.find((x) => x.id === l.service_type_id) || {}; return { work_order_id: w.id, no: w.no, date: String(w.completed_at || w.date).slice(0, 10), mileage: w.mileage, description: l.description, name_ar: s.name_ar, name_en: s.name_en, technician_name: (e.find((x) => x.id === l.technician_id) || {}).name || l.technician_name }; }));
     v.parts_history = wos.flatMap((w) => (w.parts || []).map((p) => ({ no: w.no, date: String(w.date).slice(0, 10), qty: p.qty, description: p.description, part_no: p.part_no, name_en: p.name_en, name_ar: p.name_ar })));
     v.receptions = (await all('receptions', W('vehicle_id', '==', v.id))).sort((a, b) => (a.date < b.date ? 1 : -1));
     v.diagnoses = (await all('diagnoses', W('vehicle_id', '==', v.id))).sort((a, b) => (a.date < b.date ? 1 : -1));
-    v.reminders = (await all('reminders', W('vehicle_id', '==', v.id))).map((r) => ({ ...r, name_ar: r.service_name_ar, name_en: r.service_name_en })).sort((a, b) => (a.due_date < b.due_date ? -1 : 1));
+    v.reminders = !hasAny(ANY.concat(['v_customers'])) ? [] : (await all('reminders', W('vehicle_id', '==', v.id))).map((r) => ({ ...r, name_ar: r.service_name_ar, name_en: r.service_name_en })).sort((a, b) => (a.due_date < b.due_date ? -1 : 1));
     return v;
   });
   route('POST', '/api/receptions/:id/work-order', SHOP, async ({ params, body }) => {
@@ -1472,7 +1483,7 @@ function init() {
     return { id: wo.id };
   });
 
-  route('GET', '/api/work-orders/:id/full', ANY, ({ params }) => woFull(params.id));
+  route('GET', '/api/work-orders/:id/full', SHOP_READ, ({ params }) => woFull(params.id));
   route('POST', '/api/work-orders/:id/status', SHOP, async ({ params, body }) => { await setWoStatus(params.id, body.status); return woFull(params.id); });
   route('POST', '/api/work-orders/:id/labor', SHOP, async ({ params, body }) => {
     const w = await editableWo(params.id);
@@ -1575,11 +1586,11 @@ function init() {
   route('POST', '/api/invoices/:id/cancel', MGMT, async ({ params }) => { await cancelInvoice(params.id); return invoiceFull(params.id); });
 
   route('POST', '/api/purchases', SUPP, ({ body }) => createPurchase(body));
-  route('GET', '/api/purchases/:id/full', SUPP, ({ params }) => purchaseFull(params.id));
+  route('GET', '/api/purchases/:id/full', SUPP_READ, ({ params }) => purchaseFull(params.id));
   route('POST', '/api/purchases/:id/payments', MONEY, async ({ params, body }) => { await addPurchasePayment(params.id, body); return purchaseFull(params.id); });
   route('PUT', '/api/purchases/:id', MONEY, ({ params, body }) => editPurchase(params.id, body));
   route('DELETE', '/api/purchases/:id', MGMT, async ({ params }) => { await deletePurchase(params.id); return { ok: true }; });
-  route('GET', '/api/suppliers/:id/statement', SUPP, async ({ params }) => {
+  route('GET', '/api/suppliers/:id/statement', SUPP_READ, async ({ params }) => {
     const s = await getResource('suppliers', params.id);
     const rows = [];
     for (const p of await all('purchases', W('supplier_id', '==', s.id))) rows.push({ date: p.date, type: p.is_return ? 'purchase_return' : 'purchase', ref: p.no, ref_id: p.id, debit: p.is_return ? p.total : 0, credit: p.is_return ? 0 : p.total, notes: p.supplier_invoice_no, _c: p.created_at,
@@ -1911,7 +1922,7 @@ function init() {
     img.onerror = () => resolve(dataUrl);
     img.src = dataUrl;
   });
-  route('GET', '/api/attachments', ANY, async ({ query }) => ({ rows: (await all('attachments', W('ref_type', '==', query.ref_type), W('ref_id', '==', String(query.ref_id)))).sort((a, b) => (a.created_at < b.created_at ? -1 : 1)) }));
+  route('GET', '/api/attachments', SHOP_READ, async ({ query }) => ({ rows: (await all('attachments', W('ref_type', '==', query.ref_type), W('ref_id', '==', String(query.ref_id)))).sort((a, b) => (a.created_at < b.created_at ? -1 : 1)) }));
   route('DELETE', '/api/attachments/:id', [...FRONT, 'technician'], async ({ params }) => { await F.deleteDoc(ref('attachments', params.id)); return { ok: true }; });
   route('GET', '/api/reports/summary', MONEY, ({ query }) => reports(query.from || today().slice(0, 8) + '01', query.to || today()));
   route('GET', '/api/audit', ['admin'], async ({ query }) => ({ rows: await all('audit_log', O('created_at', 'desc'), L(Math.min(num(query.limit, 300), 1000))) }));

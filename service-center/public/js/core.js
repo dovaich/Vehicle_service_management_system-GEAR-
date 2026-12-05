@@ -73,6 +73,7 @@
   G.qs = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
 
   G.loadEmployees = async (force) => {
+    if (!G.can(G.R.STAFF)) return (G.cache.employees = []); // a viewer cannot read staff records
     if (!G.cache.employees || force) G.cache.employees = (await G.get('/api/employees?limit=1000')).rows;
     return G.cache.employees;
   };
@@ -89,14 +90,23 @@
   G.accLabel = (a) => (a.balance === null || a.balance === undefined ? `${a.name} 🔒` : `${a.name} (${G.num(a.balance)})`);
 
   // ---------------- permissions ----------------
-  // a viewer-only account (reviews invoices) is not part of "all staff"
-  G.viewerOnly = () => !!G.user && (G.user.roles || [G.user.role]).every((r) => r === 'viewer');
+  // a viewer-only account (reviews invoices + the read-only areas v_* the admin opened) is not part of "all staff"
+  G.VIEWS = ['v_customers', 'v_workshop', 'v_store', 'v_suppliers'];
+  G.viewerOnly = () => !!G.user && (G.user.roles || [G.user.role]).every((r) => r === 'viewer' || G.VIEWS.includes(r));
   G.can = (roles) => !!G.user && (roles === '*' ? !G.viewerOnly() : (G.user.roles || [G.user.role]).some((r) => roles.includes(r)));
   G.R = {
     FRONT: ['admin', 'manager', 'advisor'], SHOP: ['admin', 'manager', 'advisor', 'technician'], MONEY: ['admin', 'manager', 'accountant'],
     STORE: ['admin', 'manager', 'storekeeper'], MGMT: ['admin', 'manager'], ADMIN: ['admin'], BILL: ['admin', 'manager', 'advisor', 'accountant'], INV_READ: ['admin', 'manager', 'advisor', 'accountant', 'viewer'],
     SUPP: ['admin', 'manager', 'accountant', 'storekeeper'],
   };
+  {
+    const R = G.R;
+    R.STAFF = ['admin', 'manager', 'advisor', 'technician', 'accountant', 'storekeeper'];
+    // pages a viewer may open read-only, by area
+    R.CUST_READ = R.STAFF.concat(['v_customers', 'v_workshop']); R.SHOP_READ = R.STAFF.concat(['v_workshop']); R.STORE_READ = R.STAFF.concat(['v_store']);
+    R.SUPP_READ = R.SUPP.concat(['v_suppliers']); R.MOVES_READ = R.SUPP.concat(['v_store']); R.APPT_READ = R.FRONT.concat(['v_customers']);
+    R.RECEP_READ = R.FRONT.concat(['v_workshop']); R.RECEP1_READ = R.FRONT.concat(['technician', 'v_workshop']); R.DIAG_READ = R.SHOP.concat(['v_workshop']);
+  }
 
   // ---------------- toast ----------------
   G.toast = (msg, type = 'ok') => {

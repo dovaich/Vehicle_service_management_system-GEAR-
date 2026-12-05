@@ -212,6 +212,37 @@ test('full service-center flow', async () => {
   await call('PUT', `/api/invoices/${inv.id}/full`, { items: [] }, { expect: 403 });
   cookie = adminCookie;
 
+  // viewer + read-only areas opened by the admin: sees them, changes nothing, never sees cost
+  const view1 = (await call('GET', '/api/users')).rows.find((u) => u.username === 'view1');
+  await call('PUT', `/api/users/${view1.id}`, { extra_roles: 'v_customers,v_store,v_suppliers' });
+  const vme = await call('POST', '/api/auth/login', { username: 'view1', password: 'secret1' });
+  assert.deepEqual(vme.user.roles.sort(), ['v_customers', 'v_store', 'v_suppliers', 'viewer']);
+  assert.ok((await call('GET', '/api/customers')).total >= 1);
+  const vVeh = await call('GET', `/api/vehicles/${veh.id}/full`);
+  assert.deepEqual(vVeh.work_orders, [], 'no workshop records without v_workshop');
+  assert.deepEqual((await call('GET', `/api/customers/${cust.id}/full`)).work_orders, []);
+  const vParts = await call('GET', '/api/parts');
+  assert.ok(vParts.rows.length && vParts.rows[0].cost === undefined, 'cost hidden from the viewer');
+  await call('GET', '/api/stock-moves');
+  await call('GET', `/api/suppliers/${sup.id}/statement`);
+  await call('GET', `/api/purchases/${po.id}/full`);
+  for (const u of ['/api/work-orders', '/api/receptions', '/api/dashboard', '/api/accounts', '/api/employees']) await call('GET', u, undefined, { expect: 403 });
+  await call('POST', '/api/customers', { name: 'x' }, { expect: 403 });
+  await call('PUT', `/api/customers/${cust.id}`, { name: 'x' }, { expect: 403 });
+  await call('POST', '/api/stock/adjust', { part_id: oil.id, type: 'in', qty: 1 }, { expect: 403 });
+  await call('POST', '/api/purchases', { supplier_id: sup.id, items: [{ part_id: oil.id, qty: 1, unit_cost: 1 }] }, { expect: 403 });
+  await call('POST', `/api/suppliers/${sup.id}/payments`, { amount: 1, account_id: cash.id }, { expect: 403 });
+  cookie = adminCookie;
+  await call('PUT', `/api/users/${view1.id}`, { extra_roles: 'v_workshop' });
+  await call('POST', '/api/auth/login', { username: 'view1', password: 'secret1' });
+  const vWo = await call('GET', `/api/work-orders/${woRef.id}/full`);
+  assert.equal(vWo.parts[0].unit_cost, undefined);
+  assert.ok((await call('GET', `/api/vehicles/${veh.id}/full`)).work_orders.length >= 1);
+  await call('GET', '/api/receptions'); await call('GET', '/api/diagnoses');
+  await call('POST', `/api/work-orders/${woRef.id}/status`, { status: 'in_progress' }, { expect: 403 });
+  await call('GET', '/api/suppliers', undefined, { expect: 403 });
+  cookie = adminCookie;
+
   // extra roles: accountant gets storekeeper powers only when granted
   const acc = await call('POST', '/api/users', { username: 'acc1', name: 'Acc', role: 'accountant', password: 'secret1' });
   await call('POST', '/api/auth/login', { username: 'acc1', password: 'secret1' });
