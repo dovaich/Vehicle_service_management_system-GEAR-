@@ -178,7 +178,7 @@ function init() {
     },
     appointments: {
       cols: ['customer_id', 'vehicle_id', 'date', 'time', 'service', 'advisor_id', 'status', 'notes'], required: ['customer_id', 'date'],
-      kw: (r) => [r.customer_name, r.customer_phone, r.plate, r.service], order: ['date', 'desc'], dateCol: 'date', filters: ['status', 'customer_id', 'vehicle_id'],
+      kw: (r) => [r.customer_name, r.customer_phone, r.plate, r.service], order: ['date', 'desc'], tie: ['time', 'created_at'], dateCol: 'date', filters: ['status', 'customer_id', 'vehicle_id'],
       read: ANY.concat(['v_customers']), write: FRONT, defaults: { status: 'scheduled' },
       async beforeSave(d, old) {
         if (d.customer_id && (!old || d.customer_id !== old.customer_id)) Object.assign(d, custInfo(await mustRow('customers', d.customer_id)));
@@ -377,6 +377,11 @@ function init() {
 
   // list with Firestore-friendly queries (no composite indexes needed except those in firestore.indexes.json)
   const cursors = new Map();
+  // records of the same day are shown by the time they were recorded (created_at "YYYY-MM-DD HH:MM:SS");
+  // an old record with no time sorts as the earliest of its day
+  const cmpBy = (a, b, k) => { const x = a[k] ?? ''; const y = b[k] ?? ''; return x < y ? -1 : x > y ? 1 : 0; };
+  const tieBy = (def) => def.tie || ['created_at'];
+  const newestFirst = (a, b) => -(cmpBy(a, b, 'date') || cmpBy(a, b, 'created_at'));
   async function listResource(name, def, qs) {
     let col = name;
     if (name === 'transactions' && qs.account_id) {
@@ -391,7 +396,7 @@ function init() {
     const term = norm(String(qs.q || '').trim());
     const specials = Object.entries(def.special || {}).filter(([k]) => qs[k] === '1').map(([, s]) => s);
     let rows; let total; let paged = false;
-    const ord = (a, b) => { const [f, dir] = def.order; const x = a[f] ?? ''; const y = b[f] ?? ''; return (x < y ? -1 : x > y ? 1 : 0) * (dir === 'desc' ? -1 : 1); };
+    const ord = (a, b) => { const [f, dir] = def.order; return (cmpBy(a, b, f) || (f === 'date' ? tieBy(def).reduce((r, k) => r || cmpBy(a, b, k), 0) : 0)) * (dir === 'desc' ? -1 : 1); };
     if (def.small) {
       rows = await all(colName(name));
     } else if (term) {
@@ -407,10 +412,19 @@ function init() {
       paged = true;
       const key = name + ':' + offset;
       const cons = [O(...def.order)];
-      if (offset && cursors.get(key)) cons.push(F.startAfter(cursors.get(key)));
+      if (offset && cursors.has(key)) cons.push(F.startAfter(cursors.get(key)));
       const snap = await F.getDocs(q(colName(name), ...cons, L(lim)));
-      if (snap.docs.length) cursors.set(name + ':' + (offset + snap.docs.length), snap.docs[snap.docs.length - 1]);
       rows = rowsOf(snap);
+      let cur = snap.docs.length ? snap.docs[snap.docs.length - 1] : null;
+      if (def.order[0] === 'date' && rows.length === lim) {
+        // a full page: bring the rest of its last day too, and start the next page after that day
+        const lastDay = rows[rows.length - 1].date;
+        const seen = new Set(rows.map((r) => r.id));
+        for (const r of await all(colName(name), W('date', '==', lastDay))) if (!seen.has(r.id)) rows.push(r);
+        cur = lastDay;
+      }
+      rows.sort(ord);
+      if (cur !== null) cursors.set(name + ':' + (offset + rows.length), cur);
       total = (await F.getCountFromServer(q(colName(name)))).data().count;
     }
     if (!paged) {
@@ -1449,10 +1463,9 @@ function init() {
 
   route('GET', '/api/customers/:id/full', CUST_READ, async ({ params }) => {
     const c = await getResource('customers', params.id);
-    const byDate = (a, b) => (String(a.date) < String(b.date) ? 1 : -1);
     c.vehicles = (await all('vehicles', W('customer_id', '==', c.id))).map((v) => { delete v.kw; return v; });
-    c.invoices = hasAny(BILL) ? (await all('invoices', W('customer_id', '==', c.id), L(200))).sort(byDate).map((i) => ({ id: i.id, no: i.no, date: i.date, total: i.total, paid: i.paid, status: i.status, plate: i.plate })) : [];
-    c.work_orders = !hasAny(SHOP_READ) ? [] : (await all('work_orders', W('customer_id', '==', c.id), L(200))).sort(byDate).map((w) => ({ id: w.id, no: w.no, date: w.date, status: w.status, plate: w.plate, model: w.model }));
+    c.invoices = hasAny(BILL) ? (await all('invoices', W('customer_id', '==', c.id), L(200))).sort(newestFirst).map((i) => ({ id: i.id, no: i.no, date: i.date, total: i.total, paid: i.paid, status: i.status, plate: i.plate })) : [];
+    c.work_orders = !hasAny(SHOP_READ) ? [] : (await all('work_orders', W('customer_id', '==', c.id), L(200))).sort(newestFirst).map((w) => ({ id: w.id, no: w.no, date: w.date, status: w.status, plate: w.plate, model: w.model }));
     c.reminders = (await all('reminders', W('customer_id', '==', c.id), W('open', '==', true))).sort((a, b) => (a.due_date < b.due_date ? -1 : 1));
     return c;
   });
@@ -1464,13 +1477,13 @@ function init() {
       v.reminders = (await all('reminders', W('vehicle_id', '==', v.id))).map((r) => ({ ...r, name_ar: r.service_name_ar, name_en: r.service_name_en })).sort((a, b) => (a.due_date < b.due_date ? -1 : 1));
       return v;
     }
-    const wos = (await all('work_orders', W('vehicle_id', '==', v.id))).sort((a, b) => (a.date < b.date ? 1 : -1));
+    const wos = (await all('work_orders', W('vehicle_id', '==', v.id))).sort(newestFirst);
     const sts = await serviceTypes(); const e = hasAny(ANY) ? await emps() : [];
     v.work_orders = wos.map((w) => ({ id: w.id, no: w.no, date: w.date, status: w.status, mileage: w.mileage, description: w.description, completed_at: w.completed_at, invoice_no: w.invoice_no }));
     v.history = wos.filter((w) => ['completed', 'delivered'].includes(w.status)).flatMap((w) => (w.labor || []).map((l) => { const s = sts.find((x) => x.id === l.service_type_id) || {}; return { work_order_id: w.id, no: w.no, date: String(w.completed_at || w.date).slice(0, 10), mileage: w.mileage, description: l.description, name_ar: s.name_ar, name_en: s.name_en, technician_name: (e.find((x) => x.id === l.technician_id) || {}).name || l.technician_name }; }));
     v.parts_history = wos.flatMap((w) => (w.parts || []).map((p) => ({ no: w.no, date: String(w.date).slice(0, 10), qty: p.qty, description: p.description, part_no: p.part_no, name_en: p.name_en, name_ar: p.name_ar })));
-    v.receptions = (await all('receptions', W('vehicle_id', '==', v.id))).sort((a, b) => (a.date < b.date ? 1 : -1));
-    v.diagnoses = (await all('diagnoses', W('vehicle_id', '==', v.id))).sort((a, b) => (a.date < b.date ? 1 : -1));
+    v.receptions = (await all('receptions', W('vehicle_id', '==', v.id))).sort(newestFirst);
+    v.diagnoses = (await all('diagnoses', W('vehicle_id', '==', v.id))).sort(newestFirst);
     v.reminders = !hasAny(ANY.concat(['v_customers'])) ? [] : (await all('reminders', W('vehicle_id', '==', v.id))).map((r) => ({ ...r, name_ar: r.service_name_ar, name_en: r.service_name_en })).sort((a, b) => (a.due_date < b.due_date ? -1 : 1));
     return v;
   });
